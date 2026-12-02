@@ -1,0 +1,336 @@
+---
+title: "Week 5 Homework"
+author: "Charles-William Ruel"
+date: "01DEC26"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+  pdf_document:
+    toc: true
+vignette: >
+    %\VignetteIndexEntry{Text}
+    %\usepackage[utf8]{inputenc}
+    %\VignetteEngine{knitr::rmarkdown}
+fontsize: 15pt
+editor_options: 
+  chunk_output_type: console
+---
+
+# Homework 5
+
+## Setup
+
+```{r,message=FALSE, warning=FALSE, results='hide'}
+library(car)
+library(survival)
+clinical.data <- read.csv("./data/clinicalData.csv")
+mRNA.data <- read.csv("./data/mRNAExpression.csv")
+protein.data <- read.csv("./data/proteinExpression.csv")
+```
+
+```{r, eval=TRUE}
+#mRNA data and protein data csv files contain data for patients not found in clinical data file. Filter out those patients.
+
+tumor.IDs <- clinical.data$Sample_ID_Tumor
+normal.IDs <- clinical.data$Sample_ID_Normal
+
+mRNA.tumor <- mRNA.data[,c("X",tumor.IDs)]
+protein.tumor <- protein.data[,c("X",tumor.IDs)]
+
+mRNA.norm <- mRNA.data[,c("X", normal.IDs)]
+
+rownames(mRNA.tumor) <- mRNA.tumor$X
+rownames(protein.tumor) <- protein.tumor$X
+
+rownames(mRNA.norm) <- mRNA.norm$X
+
+mRNA.tumor$X <- NULL
+protein.tumor$X <- NULL
+mRNA.norm$X <- NULL
+```
+
+## Question 1
+
+### Part A
+
+```{r, eval=TRUE}
+ERBB2.tumor <- as.numeric(mRNA.tumor["ERBB2",])
+ERBB2.norm <- as.numeric(mRNA.norm["ERBB2",])
+
+paired.ttest <- t.test(ERBB2.norm, ERBB2.tumor, paired = TRUE)
+unpaired.ttest <- t.test(ERBB2.norm, ERBB2.tumor, paired = FALSE)
+
+paired.pval <- paired.ttest$p.value
+unpaired.pval <- unpaired.ttest$p.value
+
+ERBB2.tumor.mean <- mean(ERBB2.tumor)
+ERBB2.norm.mean <- mean(ERBB2.norm)
+
+#Calculate power?
+
+```
+
+In this question "whether ERBB2 (HER2) mRNA expression is significantly different between normal and tumor tissues", the null hypothesis in our experiment is that "The mean expression value for ERBB2 is the same between normal and tumor tissue" and our alternative hypothesis is that "The mean expression values for ERBB2 are not the same between normal and tumor tissue". The p-value for the paired t-test comparing expression levels of gene "ERBB2" in tumor and normal tissue is `r paired.pval`, and the unpaired t-test p-value is `r unpaired.pval`. In this specific case, the paired t-test is most appropriate, since the mRNA expression came from the same patient, but different tissues. Based on the values of our paired t-test being below the significance threshold of 0.05, we can reject our null hypothesis and determine that the means of ERBB2 expression differ between normal and tumor tissue. The tumor tissue had higher ERBB2 expression (μ = `r ERBB2.tumor.mean`) compared to normal tissue expression (μ = `r ERBB2.norm.mean`).
+
+### Part B
+```{r, eval=TRUE}
+stages <- c("Stage I", "Stage II", "Stage III", "Stage IV")
+
+stageI.sample <- clinical.data$Sample_ID_Tumor[clinical.data$Disease_Stage == stages[1]]
+stageII.sample <- clinical.data$Sample_ID_Tumor[clinical.data$Disease_Stage == stages[2]]
+stageIII.sample <- clinical.data$Sample_ID_Tumor[clinical.data$Disease_Stage == stages[3]]
+stageIV.sample <- clinical.data$Sample_ID_Tumor[clinical.data$Disease_Stage == stages[4]]
+
+ERBB2.stageI <- as.numeric(mRNA.tumor["ERBB2", stageI.sample])
+ERBB2.stageII <- as.numeric(mRNA.tumor["ERBB2", stageII.sample])
+ERBB2.stageIII <- as.numeric(mRNA.tumor["ERBB2", stageIII.sample])
+ERBB2.stageIV <- as.numeric(mRNA.tumor["ERBB2", stageIV.sample])
+
+length <- c(length(ERBB2.stageI), length(ERBB2.stageII), length(ERBB2.stageIII), length(ERBB2.stageIV))
+
+df <- data.frame(Expression = c(ERBB2.stageI, ERBB2.stageII, ERBB2.stageIII, ERBB2.stageIV), Stage = factor(rep(stages, times = c(length(ERBB2.stageI), length(ERBB2.stageII), length(ERBB2.stageIII), length(ERBB2.stageIV)))))
+
+lm.ERBB2 <- lm(Expression ~ Stage, data = df)
+
+anova.results <- anova(lm.ERBB2)
+F.score <- anova.results$`F value`[1]
+dfreedom <- anova.results$Df[1]
+anova.pval <- anova.results$`Pr(>F)`[1]
+
+sI.n <- length[1]
+sII.n <- length[2]
+sIII.n <- length[3]
+sIV.n <- length[4]
+
+# Using information online, I found that equal variance can be tested using either Bartlette or Levene test. 
+
+normal <- shapiro.test(residuals(lm.ERBB2))
+normal.pval <- normal$p.value
+
+# Residuals not normal, use Levene test
+equalVar <- leveneTest(Expression ~ Stage, data = df)
+equalVar.pval <- equalVar$`Pr(>F)`[1]
+```
+
+When we compare expression levels of EBRR2 across different stages of cancer (Stage I - Stage IV), our null hypothesis is "The means of ERBB2 expressions for each disease stage are equal", and our alternative hypothesis is "There is a difference in means of ERBB2 expression in disease stage". The calculated F-statistic from the fitted one-way ANOVA is `r F.score`, we observed `r dfreedom` degrees of freedom, and a p-value of `r anova.pval` was calculated. This p-vlue indicates we fail to reject our null hypothesis, thus we lack evidence of a difference in ERBB2 expression means between disease stages. However, we must note that the number of observations for each disease stage differs (length = `r sI.n`, `r sII.n`, `r sIII.n`, `r sIV.n`, for stages I-IV). These differences in length, particularly the small number of observations in stage IV disease (`r sIV.n`), could impact the assumption of equal variance for ANOVA tests.
+
+Testing the equal variance assumption can be done by testing the residuals of our linear model for normality. Running Shapiro-Wilks test on the residuals produces a p-value of `r normal.pval`, since this value is below the significance threshold of 0.05 we can reject our null hypothesis and determine the residuals are not normally distributed. We can now test the equal variance assumption (using information online I found two tests to do this (1), I may have missed this in notes), since our data is not normally distributed we can use Levene test, which produced a p-value of `r equalVar.pval`. This p-value is above the significance threshold and we fail to reject null hypothesis that the variance is not equal. 
+
+## Question 2
+
+```{r, eval=TRUE}
+data <- clinical.data[!is.na(clinical.data$ER_Status_By_IHC),]
+
+pos.patients <- data$Sample_ID_Tumor[data$ER_Status_By_IHC == "Positive"]
+neg.patients <- data$Sample_ID_Tumor[data$ER_Status_By_IHC == "Negative"]
+
+ERBB2.pos <- as.numeric(mRNA.tumor["ERBB2", pos.patients])
+ERBB2.neg <- as.numeric(mRNA.tumor["ERBB2", neg.patients])
+
+df <- data.frame(Expression = c(ERBB2.pos, ERBB2.neg), ER_IHC = factor(rep(c("Positive", "Negative"), times=c(length(ERBB2.pos), length(ERBB2.neg))), levels=c("Positive", "Negative")))
+
+glm.ERBB2 <- glm(ER_IHC ~ Expression, data = df, family = "binomial")
+
+coef <- coefficients(glm.ERBB2)[2]
+OR <- exp(coefficients(glm.ERBB2)[2])
+OR.CI.lower <- exp(confint(glm.ERBB2)["Expression", "2.5 %"])
+OR.CI.upper <- exp(confint(glm.ERBB2)["Expression", "97.5 %"])
+coef.pval <- summary(glm.ERBB2)$coefficients["Expression","Pr(>|z|)"]
+```
+
+A logistic regression to predict ER-IHC status from ERBB2 expression has an odds ratio of `r OR` with 95% confidence interval of (`r OR.CI.lower`, `r OR.CI.upper`). This odds ratio indicates no relationship between ERBB2 expression in tumor tissue and ER-IHC status. This is confirmed by the p-value of the expression component of the model `r coef.pval`, being higher than the significance threshold indicating we cannot reject the null. The null in this case is that "The coefficient for expression in the model is zero". 
+
+The use of logistic regression is the favorable choice for this model, and with models that use binomial outcomes, since the predicted outcomes from the model will be within bounds specified in the model. Ordinary linear regressions can produce values outside of the bounds of (0,1) which produces incorrect probabilities since probabilities cannot be negative or greater than 1 in this case. 
+
+## Question 3
+
+```{r, eval=TRUE}
+data <- clinical.data[!is.na(clinical.data$ER_Status_By_IHC)& (clinical.data$ER_Status_By_IHC == "Positive" | clinical.data$ER_Status_By_IHC == "Negative"),]
+data <- data[!is.na(data$IHCHER2)&(data$IHCHER2 == "Positive" | data$IHCHER2 == "Negative"),]
+
+status.table <- table(data$ER_Status_By_IHC, data$IHCHER2)
+
+chi.results <- chisq.test(status.table)
+fisher <- fisher.test(status.table)
+
+fisher.pval <- fisher$p.value
+```
+
+In understanding the relationship between HER2-IHC and ER-IHC statuses in this dataset, we can either perform chi-squared or Fisher's exact test. In either case, our null hypothesis is "There is no association between HER2-IHC and ER-IHC status in these breast cancer patients". Performing Fisher's exact test on the contingency table yields a p-value of `r fisher.pval`. This observed p-value is above the significance threshold of 0.05, thus we fail to reject our null hypothesis. We do not have evidence of HER2-IHC and ER-IHC statuses having a relationship in these breast cancer patients. 
+
+## Question 4
+
+### Part A
+
+```{r, eval=TRUE}
+time.to.event <- as.numeric(clinical.data$Overall_Survival_Months)
+event.status <- as.factor(clinical.data$Overall_Survival_Status)
+tumor.IDs <- clinical.data$Sample_ID_Tumor
+ERBB2.exprs <- as.numeric(mRNA.tumor["ERBB2",])
+ids <- colnames(mRNA.tumor)
+
+df <- data.frame(IDs = ids, ERBB2.exprs = ERBB2.exprs)
+
+for (i in 1:dim(df)[1]){
+  df$time.to.event[i] <- clinical.data$Overall_Survival_Months[clinical.data$Sample_ID_Tumor == df[i, 1]]
+  df$event.status[i] <- clinical.data$Overall_Survival_Status[clinical.data$Sample_ID_Tumor == df[i, 1]]
+}
+
+df$event.status <- ifelse(
+  df$event.status == "1:DECEASED", 1,
+  ifelse(df$event.status == "0:LIVING", 0, NA)
+)
+
+survModel <- coxph(Surv(time.to.event, event.status) ~ ERBB2.exprs, data = df)
+
+hazardRatio <- exp(coefficients(survModel))
+hRatio.CI.lower <- exp(confint(survModel)[,"2.5 %"])
+hRatio.CI.upper <- exp(confint(survModel)[,"97.5 %"])
+cox.pval <- coefficients(summary(survModel))[,5]
+
+```
+
+In the Cox Proportional Hazards Model with ERBB2 expression used to predict an event (living/ deceased), the model had a reported `r hazardRatio` hazard ratio with 95% confidence intervals of (`r hRatio.CI.lower`, `r hRatio.CI.upper`). This hazard ratio of 1 with, a value of 1 also within 95% confidence interval bounds indicates no relationship between event and ERBB2 expression. Additionally, this model had an observed p-value of `r cox.pval`, this p-value is above the significance threshold and we fail to reject null hypothesis; "There is a non-zero relationship between ERBB2 expression and likelihood of an event".
+
+### Part B
+
+```{r, eval=TRUE}
+aftModel <- survreg(Surv(time.to.event, event.status)~ERBB2.exprs, data=df, dist="exponential")
+
+hazardRatio.aft <- exp(coefficients(aftModel))[2]
+hR.aft.CI.lower <- exp(confint(aftModel)[,"2.5 %"])[2]
+hR.aft.CI.upper <- exp(confint(aftModel)[,"97.5 %"])[2]
+```
+
+Fitting an Accelerated Failure Time (AFT) model to the question from part A, results in a similar result. The hazard ratio observed is `r hazardRatio.aft`, and it's 95% confidence intervals (`r hR.aft.CI.lower`, `r hR.aft.CI.upper`) contain a hazard ratio of 1, signifying no relationship between event and ERBB2 expression. 
+
+### Part C
+
+In the case where baseline death information were available we would be able to fit a Fine-Grey model to this data. This model has the advantage of accounting for competing risks, thus can give a more accurate hazard ratio with regards to ERBB2 expression and event occurance probability. In the traditional Cox model, a death not due to breast-cancer still gets censored and factored into the model.
+
+## Question 5
+
+```{r, eval=TRUE}
+
+data <- clinical.data[!is.na(clinical.data$IHCHER2),]
+
+IHC.neg.patients <- data$Sample_ID_Tumor[data$IHCHER2 == "Negative"]
+
+IHC.eq.patients <- data$Sample_ID_Tumor[data$IHCHER2 == "Equivocal"]
+
+neg.mRNA <- as.numeric(mRNA.tumor["ERBB2", IHC.neg.patients])
+eq.mRNA <- as.numeric(mRNA.tumor["ERBB2", IHC.eq.patients])
+
+expressionTest <- t.test(neg.mRNA, eq.mRNA, paired = FALSE)
+pval <- expressionTest$p.value
+```
+
+Here we are testing the null hypothesis "The means of ERBB2 expression in IHCHER2 negative and equivocal patients is not equal". The resulting t-test of tumor tissue mRNA expression of ERBB2 has a p-value of `r pval`, since this value is larger than the significance threshold of 0.05 we fail to reject the null hypothesis. There is not enough evidence to say the mean expression of ERBB2 is different in IHCHER2 statuses. 
+
+In order to select a margin to determine if TDXd has an effect on ERBB2 expression, we must first understand the distribution of ERBB2 expression in the dataset.
+
+```{r, eval=TRUE}
+boxplot(neg.mRNA, eq.mRNA,names=c("Negative", "Equivocal"), ylab="ERBB2 Expression", xlab="IHCHER2 Status")
+```
+
+Based on the distributions of ERBB2 expression in this dataset, let's set the margin to 500, which is roughly equal to the differences in mean. 
+
+```{r, eval = TRUE}
+deltaMargin <- 500
+
+CI <- expressionTest$conf.int
+CI.lower <- CI[1]
+CI.upper <- CI[2]
+```
+
+Based on our selected margin of `r deltaMargin`, the calculated equivalence interval (`r CI.lower`, `r CI.upper`) extends beyond our selected margins (-500,500). Thus we cannot determine that both groups are equal. An ordinary t-test only tests if there is a statistical difference from the mean. A t-test may produce a non-statistical difference, as it did in this case (Question 1). However, clinical significance may be a small difference in mean (such as the example above), that results in a non-significant difference but a clinically relevant one. 
+
+## Question 6
+
+```{r, eval=TRUE}
+data <- clinical.data[!is.na(clinical.data$IHCHER2),]
+data <- data[data$ER_Status_By_IHC == "Positive" | data$ER_Status_By_IHC == "Negative", ]
+
+IHC.pos.outcome <- data$Overall_Survival_Status[data$IHCHER2 == "Positive"]
+IHC.neg.outcome <- data$Overall_Survival_Status[data$IHCHER2 == "Negative"]
+
+IHC.pos.ER <- data$ER_Status_By_IHC[data$IHCHER2 == "Positive"]
+IHC.neg.ER <- data$ER_Status_By_IHC[data$IHCHER2 == "Negative"]
+
+df <- data.frame(Outcome = c(IHC.pos.outcome, IHC.neg.outcome), IHCHER2 = rep(c("Positive", "Negative"), times=c(length(IHC.pos.outcome), length(IHC.neg.outcome))), ER.Status = c(IHC.pos.ER, IHC.neg.ER))
+
+n.c <- sum(df$IHCHER2 == "Positive")
+n.t <- sum(df$IHCHER2 == "Negative")
+
+p_c <- sum(df$Outcome == "1:DECEASED" & df$IHCHER2 == "Positive")/sum(df$IHCHER2 == "Positive")
+p_t <- sum(df$Outcome == "1:DECEASED" & df$IHCHER2 == "Negative")/sum(df$IHCHER2 == "Negative")
+
+ARR <- p_c - p_t
+
+RRR <- ARR / p_c
+
+NNT <- 1/ARR
+
+se.ARR <- sqrt((p_c*(1-p_c)/n.c) +(p_t*(1-p_t)/n.t))
+z <- qnorm(1 - (1 - 0.95)/2)
+
+ci.ARR.lo <- ARR - z * se.ARR
+ci.ARR.hi <- ARR + z * se.ARR
+
+p_c_r <- round(p_c *100, 2)
+p_t_r <- round(p_t *100, 2)
+ARR_r <- round(ARR *100, 2)
+RRR_r <- round(RRR * 100, 2)
+ci.ARR.lo_r <- round(ci.ARR.lo*100, 2)
+ci.ARR.hi_r <- round(ci.ARR.hi*100, 2)
+```
+
+In this experiment, we are looking to understand the absolute/relative risk reduction (ARR/RRR), and number needed to treat for IHCHER2 positive and negative patients. The calculated ARR (`r ARR_r`) and RRR (`r RRR_r`) indicate there is a `r RRR_r` % reduction in death when patients are IHCHER2 negative, a change of `r ARR_r` percentage points in the event rate. The 95% confidence interval for the change in observed rates is (`r ci.ARR.lo_r`, `r ci.ARR.hi_r`). Additionally, the number of patients needed to avoid death when treated for IHCHER2 status from positive to negative is `r NNT`. The issue with the observed 95% confidence interval is that it contains an ARR of zero, thus we cannot with confidence say there is a difference in mortality with different IHCHER2 statuses. 
+
+```{r, eval=TRUE}
+df$Outcome <- ifelse(df$Outcome == "1:DECEASED", 1, 0)
+df$IHCHER2 <- factor(df$IHCHER2, levels = c("Negative", "Positive"))
+df$ER.Status <- factor(df$ER.Status, levels = c("Positive", "Negative"))
+
+interactionModel <- glm(Outcome ~ IHCHER2*ER.Status, data=df)
+interaction <- summary(interactionModel)$coefficients["IHCHER2Positive:ER.StatusNegative", "Pr(>|t|)"]
+interaction
+```
+
+Evaluating if ER_IHC status has an effect on the results observed above. When fitting a model with ER and HER2 status to predict event, the interaction p-value was observed to be `r interaction`. This value is above the significance threshold of 0.05, thus we fail to reject the null hypothesis that "There is a non-zero effect of ER status on the HER2 prediction of an event".
+
+```{r, eval=TRUE}
+
+subgroups <- list("Positive" = df$ER.Status == "Positive",
+                  "Negative" = df$ER.Status == "Negative")
+
+forest.df <- do.call(rbind, lapply(names(subgroups), function(sg) {
+  fit <- glm(Outcome ~ IHCHER2, data=df[subgroups[[sg]],])
+  coef.row <- summary(fit)$coefficients["IHCHER2Positive",]
+  data.frame(subgroup = sg,
+             estimate = exp(coef.row["Estimate"]),
+             se = exp(coef.row["Std. Error"]),
+             ci.lo = exp(coef.row["Estimate"]) - 1.96 * coef.row["Std. Error"],
+             ci.hi = exp(coef.row["Estimate"]) + 1.96 * coef.row["Std. Error"] ) }))
+
+n.rows <- nrow(forest.df)
+par(mar=c(4, 12, 2, 2))
+plot(forest.df$estimate, n.rows:1,
+     xlim=c(-2, 8), ylim=c(0.5, n.rows+0.5),
+     pch=15, cex=1.2, col="steelblue",
+     xlab="Treatment effect (outcome units)", ylab="ER Status",
+     main="Forest plot: subgroup analysis", yaxt="n")
+axis(2, at=n.rows:1, labels=forest.df$subgroup, las=2, cex.axis=0.85)
+segments(forest.df$ci.lo, n.rows:1, forest.df$ci.hi, n.rows:1, col="steelblue", lwd=2)
+abline(v=1, lty=2, col="gray")
+abline(h=n.rows-0.5, lty=3, col="gray")
+
+```
+
+Evaluating the forest plot with plotted 95% confidence intervals, we see that the conclusion above (ER Status has no impact on the prediction of event by HER status). This is due to the clustering of the points around x = 1, and x=1 being within the 95% confidence intervals. 
+
+## Citations
+
+1. finnstats. (2021, June 27). Equality of Variances in R-Homogeneity test-Quick Guide | R-bloggers. https://www.r-bloggers.com/2021/06/equality-of-variances-in-r-homogeneity-test-quick-guide/
